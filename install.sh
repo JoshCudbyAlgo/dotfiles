@@ -16,3 +16,62 @@ fi
 
 ln -sf "$DOTFILES_DIR/.zshrc" "$HOME/.zshrc"
 ln -sf "$DOTFILES_DIR/.p10k.zsh" "$HOME/.p10k.zsh"
+
+# --- Claude Code fallback API key (claude/claude-fallback.zsh, claude/claude-wrapper.sh)
+# Everything here is per-user: no file in the container's repo changes.
+
+# Claude Code CLI, for `claude`, `claude-api` and the wrapper. Skipped when the repo's
+# own devcontainer setup already installed it; a failed download does not abort.
+if ! command -v claude > /dev/null && [ ! -x "$HOME/.local/bin/claude" ]; then
+  curl -fsSL https://claude.ai/install.sh | bash \
+    || echo "dotfiles: Claude Code CLI install failed; run https://claude.ai/install.sh by hand" >&2
+fi
+
+mkdir -p "$HOME/.local/bin"
+ln -sf "$DOTFILES_DIR/claude/claude-wrapper.sh" "$HOME/.local/bin/claude-wrapper"
+
+# Merge one JSON edit into a settings file; skip (with a note) rather than clobber a
+# file that does not parse (e.g. JSON with comments).
+#   $1 = settings file, $2 = mode: wrapper | deny
+merge_json_setting() {
+  command -v python3 > /dev/null || { echo "dotfiles: no python3, skipped $1" >&2; return 0; }
+  python3 - "$1" "$2" "$HOME/.local/bin/claude-wrapper" <<'PY' || true
+import json, os, sys
+path, mode, wrapper = sys.argv[1:4]
+try:
+    with open(path) as f:
+        text = f.read()
+    data = json.loads(text) if text.strip() else {}
+except FileNotFoundError:
+    if mode == "wrapper":  # no VS Code server here: nothing to configure
+        sys.exit(0)
+    data = {}
+except ValueError:
+    print(f"dotfiles: {path} is not plain JSON, skipped", file=sys.stderr)
+    sys.exit(0)
+if mode == "wrapper":
+    # A repo that sets its own wrapper (devcontainer.json) keeps it.
+    if "claudeCode.claudeProcessWrapper" in data:
+        sys.exit(0)
+    data["claudeCode.claudeProcessWrapper"] = wrapper
+else:
+    # Keep Claude sessions from opening the stored key with the Read tool.
+    deny = data.setdefault("permissions", {}).setdefault("deny", [])
+    rule = "Read(~/.claude/fallback-api-key)"
+    if rule in deny:
+        sys.exit(0)
+    deny.append(rule)
+os.makedirs(os.path.dirname(path), exist_ok=True)
+tmp = path + ".dotfiles-tmp"
+with open(tmp, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+os.replace(tmp, path)
+print(f"dotfiles: updated {path} ({mode})")
+PY
+}
+
+# claudeCode.claudeProcessWrapper is machine-scoped: it must be set in the container's
+# remote machine settings, which VS Code writes before dotfiles are installed.
+merge_json_setting "$HOME/.vscode-server/data/Machine/settings.json" wrapper
+merge_json_setting "$HOME/.claude/settings.json" deny

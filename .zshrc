@@ -111,5 +111,11 @@ source $ZSH/oh-my-zsh.sh
 # alias ohmyzsh="mate ~/.oh-my-zsh"
 export PATH="$HOME/.local/bin:$PATH"
 
+# Claude Code fallback API key helpers (claude-api, claude-fallback). ${(%):-%x}:A is
+# this file with the ~/.zshrc symlink resolved, so this finds the dotfiles checkout.
+_dotfiles_claude_fallback="${${(%):-%x}:A:h}/claude/claude-fallback.zsh"
+[[ -r "$_dotfiles_claude_fallback" ]] && source "$_dotfiles_claude_fallback"
+unset _dotfiles_claude_fallback
+
 # To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
