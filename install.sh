@@ -43,8 +43,8 @@ try:
         text = f.read()
     data = json.loads(text) if text.strip() else {}
 except FileNotFoundError:
-    if mode == "wrapper":  # no VS Code server here: nothing to configure
-        sys.exit(0)
+    # The machine settings file exists only once something wrote a setting there,
+    # e.g. a devcontainer.json with customizations.vscode.settings: create it.
     data = {}
 except ValueError:
     print(f"dotfiles: {path} is not plain JSON, skipped", file=sys.stderr)
@@ -73,5 +73,8 @@ PY
 
 # claudeCode.claudeProcessWrapper is machine-scoped: it must be set in the container's
 # remote machine settings, which VS Code writes before dotfiles are installed.
-merge_json_setting "$HOME/.vscode-server/data/Machine/settings.json" wrapper
+# Only in VS Code dev containers (not Codespaces' ~/.vscode-remote or plain shells).
+if [ -d "$HOME/.vscode-server" ]; then
+  merge_json_setting "$HOME/.vscode-server/data/Machine/settings.json" wrapper
+fi
 merge_json_setting "$HOME/.claude/settings.json" deny
