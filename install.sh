@@ -30,45 +30,55 @@ fi
 mkdir -p "$HOME/.local/bin"
 ln -sf "$DOTFILES_DIR/claude/claude-wrapper.sh" "$HOME/.local/bin/claude-wrapper"
 
+# Node to edit JSON settings with: node on PATH, else the one VS Code's server ships
+# (always there in a VS Code dev container, unlike python3 or jq).
+find_node() {
+  command -v node && return 0
+  local n
+  for n in "$HOME"/.vscode-server/bin/*/node "$HOME"/.vscode-server/cli/servers/*/server/node; do
+    [ -x "$n" ] && { echo "$n"; return 0; }
+  done
+  return 1
+}
+
 # Merge one JSON edit into a settings file; skip (with a note) rather than clobber a
 # file that does not parse (e.g. JSON with comments).
 #   $1 = settings file, $2 = mode: wrapper | deny
 merge_json_setting() {
-  command -v python3 > /dev/null || { echo "dotfiles: no python3, skipped $1" >&2; return 0; }
-  python3 - "$1" "$2" "$HOME/.local/bin/claude-wrapper" <<'PY' || true
-import json, os, sys
-path, mode, wrapper = sys.argv[1:4]
-try:
-    with open(path) as f:
-        text = f.read()
-    data = json.loads(text) if text.strip() else {}
-except FileNotFoundError:
-    # The machine settings file exists only once something wrote a setting there,
-    # e.g. a devcontainer.json with customizations.vscode.settings: create it.
-    data = {}
-except ValueError:
-    print(f"dotfiles: {path} is not plain JSON, skipped", file=sys.stderr)
-    sys.exit(0)
-if mode == "wrapper":
-    # A repo that sets its own wrapper (devcontainer.json) keeps it.
-    if "claudeCode.claudeProcessWrapper" in data:
-        sys.exit(0)
-    data["claudeCode.claudeProcessWrapper"] = wrapper
-else:
-    # Keep Claude sessions from opening the stored key with the Read tool.
-    deny = data.setdefault("permissions", {}).setdefault("deny", [])
-    rule = "Read(~/.claude/fallback-api-key)"
-    if rule in deny:
-        sys.exit(0)
-    deny.append(rule)
-os.makedirs(os.path.dirname(path), exist_ok=True)
-tmp = path + ".dotfiles-tmp"
-with open(tmp, "w") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-os.replace(tmp, path)
-print(f"dotfiles: updated {path} ({mode})")
-PY
+  local node
+  node="$(find_node)" || { echo "dotfiles: no node, skipped $1" >&2; return 0; }
+  "$node" - "$1" "$2" "$HOME/.local/bin/claude-wrapper" <<'JS' || true
+const fs = require("fs"), path = require("path");
+const [file, mode, wrapper] = process.argv.slice(-3);
+let data = {};
+try {
+  const text = fs.readFileSync(file, "utf8");
+  if (text.trim()) data = JSON.parse(text);
+} catch (e) {
+  // A missing file is created: the machine settings file exists only once something
+  // wrote a setting there (e.g. a devcontainer.json with customizations.vscode.settings).
+  if (e.code !== "ENOENT") {
+    console.error(`dotfiles: ${file} is not plain JSON, skipped`);
+    process.exit(0);
+  }
+}
+if (mode === "wrapper") {
+  // A repo that sets its own wrapper (devcontainer.json) keeps it.
+  if ("claudeCode.claudeProcessWrapper" in data) process.exit(0);
+  data["claudeCode.claudeProcessWrapper"] = wrapper;
+} else {
+  // Keep Claude sessions from opening the stored key with the Read tool.
+  data.permissions ??= {};
+  data.permissions.deny ??= [];
+  const rule = "Read(~/.claude/fallback-api-key)";
+  if (data.permissions.deny.includes(rule)) process.exit(0);
+  data.permissions.deny.push(rule);
+}
+fs.mkdirSync(path.dirname(file), { recursive: true });
+fs.writeFileSync(file + ".dotfiles-tmp", JSON.stringify(data, null, 2) + "\n");
+fs.renameSync(file + ".dotfiles-tmp", file);
+console.log(`dotfiles: updated ${file} (${mode})`);
+JS
 }
 
 # claudeCode.claudeProcessWrapper is machine-scoped: it must be set in the container's
