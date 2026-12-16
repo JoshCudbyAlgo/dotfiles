@@ -469,7 +469,9 @@
   # sagging, try setting POWERLEVEL9K_VCS_MAX_INDEX_SIZE_DIRTY to a number lower than the output
   # of `git ls-files | wc -l`. Alternatively, add `bash.showDirtyState = false` to the repository's
   # config: `git config bash.showDirtyState false`.
-  typeset -g POWERLEVEL9K_VCS_MAX_INDEX_SIZE_DIRTY=-1
+  # 5000: pauli_correlation_encoding (~12k files) sits on a slow macOS bind mount; a full
+  # dirty scan there keeps the branch grey for seconds. Show "─" instead of counts.
+  typeset -g POWERLEVEL9K_VCS_MAX_INDEX_SIZE_DIRTY=5000
 
   # Don't show Git status in prompt for repositories whose workdir matches this pattern.
   # For example, if set to '~', the Git repository at $HOME/.git will be ignored.
